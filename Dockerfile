@@ -11,7 +11,7 @@ COPY web/frontend/ ./
 RUN npm run build:fast
 
 # ---- Stage 2: 构建 x-ui 主程序 ----
-FROM golang:1.22-bookworm AS builder
+FROM golang:1.26-bookworm AS builder
 WORKDIR /src
 COPY . .
 COPY --from=frontend /src/web/assets/dist/ /src/web/assets/dist/

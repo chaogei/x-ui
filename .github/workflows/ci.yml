@@ -13,7 +13,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GO_VERSION: "1.22"
+  # 依赖底线已到 go 1.26.10（grpc/quic-go 等使用新 stdlib API），pin 大版本、
+  # 让 setup-go 解析到最新补丁。
+  GO_VERSION: "1.26"
   NODE_VERSION: "22"
 
 jobs:
