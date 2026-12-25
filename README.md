@@ -90,8 +90,9 @@ cd /root/
 rm x-ui/ /usr/local/x-ui/ /usr/bin/x-ui -rf
 tar zxvf x-ui-linux-amd64.tar.gz
 
-# 将 sing-box 二进制放入 bin/ 目录（以 v1.11.0/linux-amd64 为例；WireGuard endpoint 需要 1.11+）
-SINGBOX_TAG=v1.11.0
+# 将 sing-box 二进制放入 bin/ 目录（以 v1.12.25/linux-amd64 为例）
+# 注意：只能装 1.12.x 及更早——1.13.0 移除了面板配置仍在下发的 legacy inbound 字段
+SINGBOX_TAG=v1.12.25
 SINGBOX_VER=${SINGBOX_TAG#v}
 wget -O /tmp/sing-box.tar.gz \
   "https://github.com/SagerNet/sing-box/releases/download/${SINGBOX_TAG}/sing-box-${SINGBOX_VER}-linux-amd64.tar.gz"
@@ -109,7 +110,7 @@ systemctl restart x-ui
 ## 使用 Docker 安装
 
 ```bash
-docker build -t x-ui .            # 默认拉取 sing-box v1.11.0（可通过 --build-arg SINGBOX_VERSION=... 自定义）
+docker build -t x-ui .            # 默认拉取 sing-box v1.12.25（可通过 --build-arg SINGBOX_VERSION=... 自定义）
 docker run -itd --network=host \
   -v $PWD/db/:/etc/x-ui/ \
   -v $PWD/cert/:/root/cert/ \
@@ -380,6 +381,41 @@ Vue 2 / antd 1.x 没有偷偷回来，以及产物在 jsdom 里真的能挂载�
 （迁到 SPA 之后，"200 白页"是纯 Go 用例结构性看不见的一类故障）。
 
 # 版本历史
+
+## v1.1.1（跨平台构建修复、内核版本门禁、发布管线接通）
+
+### 修复
+
+- **Windows 构建断裂**：`util/sys` 缺 `sys_windows.go`，`web/service` 引用
+  `sys.GetTCPCount`/`GetUDPCount` 直接编译失败——ubuntu-only CI 完全看不见；
+  补 Windows 实现（gopsutil 连接枚举，与 darwin 同路径）
+- **数据库初始化在 Windows 必败**：`database/db.go` 用 `path.Dir`（只认正斜杠）
+  处理 Windows 反斜杠路径得到 `.`，`MkdirAll` 空转，sqlite 报误导性的
+  `out of memory (14)`；改 `filepath.Dir`
+- **golden 测试在 Windows 全挂**：仓库没有 `.gitattributes`，`core.autocrlf=true`
+  检出把 `testdata/*.golden.json` 转成 CRLF，逐字节对比必败；新增
+  `.gitattributes` 全仓库钉 `eol=lf`
+- **版本号失联**：`config/version` 停在 `1.0.0` 而功能已到 v1.1.0；现在对齐
+
+### 安全 / 正确性
+
+- **内核版本门禁**：sing-box 1.13.0 移除了 legacy inbound 字段（`sniff` /
+  `sniff_override_destination` / `domain_strategy`）与 `block`/`dns` outbound，
+  1.14.0 移除了 legacy DNS server 格式——面板配置生成仍在下发这些字段，
+  装 1.13+ 内核会让全部入站启动即死。现在 `installCore`/`UpdateCore` 拒绝
+  ≥1.13 的版本，`GetCoreVersions` 不再列出它们；`install.sh` 由"追 latest"
+  改为钉死 `v1.12.25`（`SINGBOX_VERSION` 可覆盖）；release/Docker 同步 pin
+- **状态刷新任务加护栏**：2 秒级状态采集此前是裸 `cron.AddFunc`，`GetStatus`
+  panic 会杀掉整个面板进程；现在自带 recover + 重叠跳过
+- **重启锁收窄**：`RestartCore`/`StopCore` 不再拿着 `state.mu` 跨 `proc.Close()`
+  （graceful stop 最长数秒，期间 healthz/metrics/状态接口全部冻结）；
+  新增 `restartMu` 串行化换进程，`state.mu` 只护字段
+
+### CI / 发布
+
+- **CI 新增 windows-latest job**：build + vet + test（不跑 -race，无 cgo），
+  让上面三类 Windows 断裂从此有门禁
+- **install.sh**：`wget -N -O` 无效组合去掉 `-N`；`exit -1` → `exit 1`
 
 ## v1.1.0（Vue 3、多用户、订阅、2FA、指标）
 

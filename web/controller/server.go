@@ -3,10 +3,12 @@ package controller
 import (
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"x-ui/logger"
 	"x-ui/web/entity"
 	"x-ui/web/global"
 	"x-ui/web/service"
@@ -33,6 +35,9 @@ type ServerController struct {
 
 	lastVersions        []string
 	lastGetVersionsTime time.Time
+
+	// refreshing 挡住重叠的状态采集：上一轮还在读 /proc 时这一轮直接跳过。
+	refreshing atomic.Bool
 }
 
 func NewServerController(g *gin.RouterGroup) *ServerController {
@@ -77,7 +82,19 @@ func (a *ServerController) statusRequestedWithin(window time.Duration) bool {
 func (a *ServerController) startTask() {
 	webServer := global.GetWebServer()
 	c := webServer.GetCron()
+	// 这条任务注册在 controller 包里，用不上 web 包的 backgroundJobChain
+	// （web 依赖 controller，反向 import 会成环），所以两层护栏在这里自带：
+	// panic 只损失这一轮而不是带走整个面板，重叠 tick 直接跳过。
 	c.AddFunc("@every 2s", func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Errorf("status refresh job panicked, tick lost but panel survives: %v", r)
+			}
+		}()
+		if !a.refreshing.CompareAndSwap(false, true) {
+			return
+		}
+		defer a.refreshing.Store(false)
 		if !a.statusRequestedWithin(3 * time.Minute) {
 			return
 		}

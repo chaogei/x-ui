@@ -7,7 +7,9 @@ on:
   workflow_dispatch:
 
 env:
-  SINGBOX_VERSION: "1.11.0"
+  # 上限 1.12.x：sing-box 1.13.0 移除了面板配置仍在下发的 legacy inbound
+  # 字段（sniff 等）与 block/dns outbound。迁移到 rule actions 后再跟进。
+  SINGBOX_VERSION: "1.12.25"
   GO_VERSION: "1.22"
   NODE_VERSION: "22"
   # 构建标志：

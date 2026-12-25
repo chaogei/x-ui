@@ -1,0 +1,4 @@
+# 全仓库统一 LF：golden 测试逐字节对比配置序列化结果，
+# Windows 下 core.autocrlf=true 会把 testdata/*.golden.json 检出成 CRLF，
+# 14 个协议用例因此全部失败。eol=lf 强制工作区也是 LF，不受 autocrlf 影响。
+* text=auto eol=lf

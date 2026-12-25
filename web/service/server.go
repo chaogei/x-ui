@@ -16,6 +16,7 @@ import (
 	"path"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"x-ui/core/singbox"
@@ -227,6 +228,11 @@ func (s *ServerService) GetCoreVersions() ([]string, error) {
 	}
 	versions := make([]string, 0, len(releases))
 	for _, release := range releases {
+		// 只列出与配置生成兼容的内核：1.13+ 移除了面板仍在下发的
+		// legacy inbound 字段，装上以后每个入站启动即死。
+		if !coreVersionCompatible(release.TagName) {
+			continue
+		}
 		versions = append(versions, release.TagName)
 	}
 	return versions, nil
@@ -240,6 +246,46 @@ var coreVersionPattern = regexp.MustCompile(`^v?\d+\.\d+\.\d+([.-][0-9A-Za-z.]+)
 
 // ErrInvalidCoreVersion 表示版本号未通过白名单校验。
 var ErrInvalidCoreVersion = errors.New("invalid sing-box version")
+
+// ErrIncompatibleCoreVersion 表示版本号形态合法，但与面板的配置生成不兼容。
+//
+// sing-box 1.13.0 移除了 legacy inbound 字段（inbound.sniff /
+// sniff_override_destination / domain_strategy）与 block/dns 特殊 outbound，
+// 1.14.0 移除了 legacy DNS server 格式——面板当前的模板与入站序列化仍在
+// 下发这些字段（见 core/singbox/testdata 的 golden 文件）。装上 1.13+ 的
+// 内核会让所有入站启动即死。配置生成迁移到 rule actions 之后才能放开。
+var ErrIncompatibleCoreVersion = errors.New("incompatible sing-box version: panel config generation requires < 1.13.0")
+
+// maxCompatibleCoreMajor/Minor 是可安装内核的版本上限（不含）：1.13.0。
+const (
+	maxCompatibleCoreMajor = 1
+	maxCompatibleCoreMinor = 13
+)
+
+// coreMajorMinor 解析 "v1.12.25(-beta.1)" 形态的主/次版本号。
+func coreMajorMinor(v string) (int, int, bool) {
+	v = strings.TrimPrefix(v, "v")
+	parts := strings.SplitN(v, ".", 3)
+	if len(parts) < 2 {
+		return 0, 0, false
+	}
+	major, errMajor := strconv.Atoi(parts[0])
+	minor, errMinor := strconv.Atoi(parts[1])
+	if errMajor != nil || errMinor != nil {
+		return 0, 0, false
+	}
+	return major, minor, true
+}
+
+// coreVersionCompatible 判定该版本内核能否运行面板生成的配置。
+func coreVersionCompatible(v string) bool {
+	major, minor, ok := coreMajorMinor(v)
+	if !ok {
+		return false
+	}
+	return major < maxCompatibleCoreMajor ||
+		(major == maxCompatibleCoreMajor && minor < maxCompatibleCoreMinor)
+}
 
 // allowedDownloadHosts 是 UpdateCore 允许连接的主机白名单。
 // GitHub release 下载会 302 到 objects.githubusercontent.com，两者都需放行；
@@ -264,6 +310,9 @@ func ValidateCoreVersion(version string) (string, error) {
 	}
 	if !coreVersionPattern.MatchString(v) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidCoreVersion, version)
+	}
+	if !coreVersionCompatible(v) {
+		return "", fmt.Errorf("%w: %q", ErrIncompatibleCoreVersion, version)
 	}
 	return v, nil
 }

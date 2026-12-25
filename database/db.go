@@ -5,7 +5,7 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -215,7 +215,10 @@ func InitDB(dbPath string) error {
 	if strings.TrimSpace(dbPath) == "" {
 		return fmt.Errorf("database path is required")
 	}
-	dir := path.Dir(dbPath)
+	// 必须用 filepath 而不是 path：path.Dir 只认正斜杠，Windows 的
+	// 反斜杠路径会得到 "."，MkdirAll 空转，目标子目录永远建不出来，
+	// sqlite 随后报误导性的 "out of memory (14)"。
+	dir := filepath.Dir(dbPath)
 	if err := os.MkdirAll(dir, dbDirPerm); err != nil {
 		return err
 	}

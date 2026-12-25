@@ -31,8 +31,15 @@ const (
 // 所有对 proc / lastResult / startPending 的读写都必须先拿 mu；
 // needRestart 使用原子操作。这样做的目的是消除 Cron goroutine（刷新状态、
 // 拉流量）与 HTTP goroutine（重启、安装新版）之间的 data race。
+//
+// 两把锁的分工与顺序（restartMu → mu，绝不反向）：
+//   - restartMu 串行化整个"换进程"操作（摘出旧进程、Close、Start、发布）。
+//     Close 内部 graceful stop 最长阻塞数秒，绝不能拿着 mu 做——healthz、
+//     状态接口、Prometheus 抓取都只需要碰一下 mu，不该陪着重启冻结。
+//   - mu 只保护状态字段本身，临界区永远是几条赋值。
 type coreState struct {
 	mu         sync.Mutex
+	restartMu  sync.Mutex
 	proc       core.Core
 	lastResult string
 	// startPending 表示最近一次启动的结果还没结算，见 settleLastStart。
@@ -197,39 +204,60 @@ func (s *CoreService) RestartCore(force bool) error {
 	}
 	s.drainTraffic(outgoing)
 
-	state.mu.Lock()
-	defer state.mu.Unlock()
+	// restartMu 把"摘出旧进程 → Close → Start → 发布"串成一条线：
+	// HTTP 的 installCore 与 cron 的 RestartCoreIfNeeded 可能并发进入，
+	// 没有它两边会各自拉起一个进程撞在同一个端口上。
+	state.restartMu.Lock()
+	defer state.restartMu.Unlock()
 
+	// mu 临界区只做判定与摘出，不做任何阻塞调用。
+	state.mu.Lock()
 	if state.proc != nil {
 		// 重新判定一次：刚才那段无锁的收流量期间，别人可能已经替我们
 		// 换过进程了。上面那次判定只是为了省掉一次没必要的 gRPC 往返，
 		// 这一次才作数。
 		if !force && state.proc.IsRunning() && state.proc.GetConfig().Equals(cfg) {
+			state.mu.Unlock()
 			logger.Debug("sing-box config unchanged, skip restart")
 			return nil
 		}
-		// 不管进程是否还活着都要 Close：崩溃退出的实例仍握着一条到
-		// v2ray_api 的 gRPC 连接，它会在后台永远重连一个没人监听的端口。
-		// Close 在进程仍在运行时内部走 graceful stop，阻塞到端口释放，
-		// 下一步的 Start 才能安全 bind。
-		if err := state.proc.Close(); err != nil {
+	}
+	retiring := state.proc
+	state.proc = nil
+	state.mu.Unlock()
+
+	// 不管进程是否还活着都要 Close：崩溃退出的实例仍握着一条到
+	// v2ray_api 的 gRPC 连接，它会在后台永远重连一个没人监听的端口。
+	// Close 在进程仍在运行时内部走 graceful stop，阻塞到端口释放，
+	// 下一步的 Start 才能安全 bind。这段阻塞发生在 mu 之外：
+	// 可观测性接口照常响应，重启中的内核如实报告为未运行。
+	if retiring != nil {
+		if err := retiring.Close(); err != nil {
 			logger.Warning("release old sing-box instance failed:", err)
 		}
-		state.proc = nil
 	}
 
 	proc := singbox.NewProcess(cfg)
+	startErr := proc.Start()
+
+	state.mu.Lock()
+	// Start 失败也照常发布实例：exitErr 挂在 proc 上，
+	// GetCoreErr/GetCoreResult 才能把失败原因递到 UI。
 	state.proc = proc
 	state.lastResult = ""
 	state.stopRequested = false
 	// 每次真正拉起进程都记一次。这个计数持续增长通常意味着配置有问题，
 	// 内核起来就崩——从面板 UI 上很难看出来，从曲线上一眼就能看出来。
 	metrics.RecordCoreRestart()
-	if err := proc.Start(); err != nil {
-		return err
+	if startErr == nil {
+		// fork 成功不等于内核活下来了，结果留给下一个周期结算。
+		state.startPending = true
 	}
-	// fork 成功不等于内核活下来了，结果留给下一个周期结算。
-	state.startPending = true
+	state.mu.Unlock()
+
+	if startErr != nil {
+		return startErr
+	}
 	go s.watchCoreExit(proc, proc.Done())
 	return nil
 }
@@ -321,6 +349,11 @@ func (s *CoreService) drainTraffic(proc core.Core) {
 // StopCore 终止 sing-box 子进程。
 func (s *CoreService) StopCore() error {
 	logger.Debug("stop sing-box")
+
+	// 与正在进行的重启互斥：否则 stop 可能在对方摘出旧进程、还没发布
+	// 新进程的窗口里看到 proc==nil，误报"内核没在跑"，而新进程随后照样起来。
+	state.restartMu.Lock()
+	defer state.restartMu.Unlock()
 
 	// 先把这一轮的流量收进库，再让进程走；收的时候不占 state.mu，
 	// 理由见 drainTraffic。

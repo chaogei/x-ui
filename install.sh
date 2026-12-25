@@ -46,7 +46,7 @@ echo "架构: ${arch}"
 
 if [ $(getconf WORD_BIT) != '32' ] && [ $(getconf LONG_BIT) != '64' ]; then
     echo "本软件不支持 32 位系统(x86)，请使用 64 位系统(x86_64)，如果检测有误，请联系作者"
-    exit -1
+    exit 1
 fi
 
 os_version=""
@@ -132,7 +132,8 @@ install_x-ui() {
             exit 1
         fi
         echo -e "检测到 x-ui 最新版本：${last_version}，开始安装"
-        wget -N -O /usr/local/x-ui-linux-${arch}.tar.gz "${MIRROR}https://github.com/chaogei/x-ui/releases/download/${last_version}/x-ui-linux-${arch}.tar.gz"
+        # -N（时间戳增量）与 -O 组合无效，wget 会直接忽略 -N；去掉避免误导。
+        wget -O /usr/local/x-ui-linux-${arch}.tar.gz "${MIRROR}https://github.com/chaogei/x-ui/releases/download/${last_version}/x-ui-linux-${arch}.tar.gz"
         if [[ $? -ne 0 ]]; then
             echo -e "${red}下载 x-ui 失败，请确保你的服务器能够下载 Github 的文件（或使用 MIRROR=https://ghproxy.com/ 重试）${plain}"
             exit 1
@@ -141,7 +142,7 @@ install_x-ui() {
         last_version=$1
         url="${MIRROR}https://github.com/chaogei/x-ui/releases/download/${last_version}/x-ui-linux-${arch}.tar.gz"
         echo -e "开始安装 x-ui v$1"
-        wget -N -O /usr/local/x-ui-linux-${arch}.tar.gz "${url}"
+        wget -O /usr/local/x-ui-linux-${arch}.tar.gz "${url}"
         if [[ $? -ne 0 ]]; then
             echo -e "${red}下载 x-ui v$1 失败，请确保此版本存在${plain}"
             exit 1
@@ -160,16 +161,17 @@ install_x-ui() {
     # 下载并释放 sing-box 内核（若安装包未自带）。
     if [[ ! -x "bin/sing-box-linux-${arch}" ]]; then
         mkdir -p bin
-        singbox_tag=$(curl -Ls "https://api.github.com/repos/SagerNet/sing-box/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
-        if [[ -z "$singbox_tag" ]]; then
-            echo -e "${red}获取 sing-box 最新版本失败，请检查网络或稍后再试${plain}"
-            exit 1
-        fi
+        # 钉死兼容版本而不是拉 latest：sing-box 1.13.0 移除了面板配置仍在下发的
+        # legacy inbound 字段（sniff 等）与 block/dns outbound，1.14.0 移除了
+        # legacy DNS 格式——追新装上的内核会让全部入站启动即死。
+        # 配置生成迁移到 rule actions 之前，只能装 1.12.x 及更早。
+        # 可用 SINGBOX_VERSION=v1.x.y 显式覆盖（自担兼容性）。
+        singbox_tag="${SINGBOX_VERSION:-v1.12.25}"
         singbox_ver=${singbox_tag#v}
         singbox_pkg="sing-box-${singbox_ver}-linux-${arch}.tar.gz"
         singbox_url="${MIRROR}https://github.com/SagerNet/sing-box/releases/download/${singbox_tag}/${singbox_pkg}"
         echo -e "正在下载 sing-box ${singbox_tag}..."
-        wget -N -O /tmp/${singbox_pkg} "${singbox_url}"
+        wget -O /tmp/${singbox_pkg} "${singbox_url}"
         if [[ $? -ne 0 ]]; then
             echo -e "${red}下载 sing-box 失败${plain}"
             exit 1

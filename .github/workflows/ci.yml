@@ -62,6 +62,35 @@ jobs:
             exit 1
           fi
 
+  # Windows 构建曾经是断的：util/sys 缺 sys_windows.go 导致 web/service
+  # 编译失败、path.Dir 在反斜杠路径上返回 "." 导致数据库初始化失败、
+  # autocrlf 把 golden 文件检出成 CRLF 导致 14 个协议用例全挂——
+  # 而这三类断裂在 ubuntu-only 的 CI 里完全不可见。这个 job 就是那道闸。
+  # 不跑 -race：windows-latest 没有 cgo 工具链；竞态由 ubuntu 的 race job 覆盖。
+  build-and-test-windows:
+    name: build / test (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      # 不装 Node：jsdom 渲染用例自动跳过，其余全部真跑。
+      - name: Test
+        env:
+          CGO_ENABLED: 0
+        run: go test -count=1 -timeout 15m ./...
+
   build-and-test:
     name: build / vet / test
     runs-on: ubuntu-latest

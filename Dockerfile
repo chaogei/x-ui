@@ -23,7 +23,9 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -buildid=" -o x-ui main.go
 
 # ---- Stage 3: 抓取 sing-box 内核二进制 ----
 FROM debian:12-slim AS singbox
-ARG SINGBOX_VERSION=1.11.0
+# 上限是 1.12.x：1.13.0 移除了面板配置仍在下发的 legacy inbound 字段与
+# block/dns outbound。配置生成迁移到 rule actions 之后才能跟进 1.14+。
+ARG SINGBOX_VERSION=1.12.25
 ARG TARGETARCH=amd64
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates tar \
     && curl -fsSL -o /tmp/sing-box.tar.gz \
