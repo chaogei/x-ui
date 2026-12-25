@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -606,7 +607,9 @@ func extractSingBoxBinary(archivePath, dstPath string) error {
 		if base != "sing-box" && base != "sing-box.exe" {
 			continue
 		}
-		if err := os.MkdirAll(path.Dir(dstPath), 0o700); err != nil {
+		// dstPath 是本地文件系统路径：必须用 filepath 而不是 path，
+		// 否则 Windows 的反斜杠路径让 Dir 返回 "."，父目录永远建不出来。
+		if err := os.MkdirAll(filepath.Dir(dstPath), 0o700); err != nil {
 			return err
 		}
 		os.Remove(dstPath)
