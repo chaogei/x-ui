@@ -235,6 +235,13 @@ func InitDB(dbPath string) error {
 		Logger: gormLogger,
 	}
 	var err error
+	// 重入场景（二次启动、用例重复初始化）先关闭旧连接池：
+	// 直接覆盖全局句柄会泄漏旧连接，Windows 上库文件因此被占用而无法删除。
+	if db != nil {
+		if prev, perr := db.DB(); perr == nil {
+			_ = prev.Close()
+		}
+	}
 	db, err = gorm.Open(sqlite.Open(sqliteDSN(dbPath)), c)
 	if err != nil {
 		return err

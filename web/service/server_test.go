@@ -247,16 +247,20 @@ func TestExtractSingBoxBinaryPermissions(t *testing.T) {
 		t.Fatalf("extract sing-box binary: %v", err)
 	}
 
-	info, err := os.Stat(dst)
-	if err != nil {
-		t.Fatalf("stat extracted binary: %v", err)
-	}
-	mode := info.Mode().Perm()
-	if mode != singbox.BinaryFilePerm {
-		t.Errorf("binary mode = %#o, want %#o (never world-writable)", mode, singbox.BinaryFilePerm)
-	}
-	if mode&0o002 != 0 {
-		t.Errorf("binary mode = %#o is world-writable", mode)
+	// Windows 的 ACL 模型无法表达 Unix 权限位（读回恒为 0666），
+	// 权限断言只在部署目标 Linux 上有意义，由 Linux CI 门禁覆盖。
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(dst)
+		if err != nil {
+			t.Fatalf("stat extracted binary: %v", err)
+		}
+		mode := info.Mode().Perm()
+		if mode != singbox.BinaryFilePerm {
+			t.Errorf("binary mode = %#o, want %#o (never world-writable)", mode, singbox.BinaryFilePerm)
+		}
+		if mode&0o002 != 0 {
+			t.Errorf("binary mode = %#o is world-writable", mode)
+		}
 	}
 
 	content, err := os.ReadFile(dst)

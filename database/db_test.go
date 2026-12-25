@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -162,6 +163,11 @@ func initialCredentialsActive(t *testing.T) bool {
 // TestDataDirectoryPermissions 是 C-2 的第三处：
 // 历史实现传的是 fs.ModeDir，那是类型位不是权限位，实际建出 0000 的目录。
 func TestDataDirectoryPermissions(t *testing.T) {
+	// Windows 用 ACL 而非 Unix 权限位，os.Chmod 只能表达只读位，
+	// 读回的值恒为 0666/0777，无法断言 0700/0600 —— 该护栏由 Linux CI 覆盖。
+	if runtime.GOOS == "windows" {
+		t.Skip("unix permission bits are not representable on windows")
+	}
 	dbPath, _ := initTempDB(t)
 
 	dirInfo, err := os.Stat(filepath.Dir(dbPath))
@@ -241,6 +247,9 @@ func TestConnectionPragmas(t *testing.T) {
 // TestSidecarFilePermissions 覆盖 WAL 引入的两个新文件。
 // -wal 里躺着还没 checkpoint 的页面，和主库一样含哈希与 secret。
 func TestSidecarFilePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix permission bits are not representable on windows")
+	}
 	dbPath, _ := initTempDB(t)
 
 	// 触发一次写，确保 -wal 已经落地。
